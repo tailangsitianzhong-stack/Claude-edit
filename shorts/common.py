@@ -159,7 +159,7 @@ class Soundtrack:
             f.writeframes((x * 32767).astype(np.int16).tobytes())
 
 
-def render(name, seconds, draw, sound):
+def render(name, seconds, draw, sound, loop=0.35):
     """draw(t) returns a PIL image of size (W, H); sound is a Soundtrack."""
     OUT.mkdir(exist_ok=True)
     wav, mp4 = OUT / f"{name}.wav", OUT / f"{name}.mp4"
@@ -170,8 +170,13 @@ def render(name, seconds, draw, sound):
            "-af", "loudnorm=I=-15:TP=-1.5", "-ar", "48000", "-c:a", "aac", "-b:a", "160k",
            "-shortest", "-movflags", "+faststart", str(mp4)]
     p = subprocess.Popen(cmd, stdin=subprocess.PIPE)
-    for i in range(int(seconds * FPS)):
-        p.stdin.write(draw(i / FPS).tobytes())
+    first, n = draw(0), int(seconds * FPS)
+    for i in range(n):
+        frame = draw(i / FPS)
+        u = 1 - (n - 1 - i) / (loop * FPS)  # fade back into frame 0 so replays are seamless
+        if u > 0:
+            frame = Image.blend(frame, first, min(u, 1))
+        p.stdin.write(frame.tobytes())
     p.stdin.close()
     if p.wait():
         raise RuntimeError("ffmpeg failed")

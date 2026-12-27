@@ -16,9 +16,9 @@ CAST = [  # name, colour, head feature
     ("NIB", (60, 208, 210), "ears"), ("TOTO", (86, 146, 255), "fin"),
     ("RUE", (166, 108, 255), "curl"), ("KIKI", (255, 118, 196), "bow"),
 ]
-RINGS, R = 5, 52
-CX, CY = 540, 1085
-START = 1.4
+RINGS, R = 4, 58
+CX, CY = 540, 990
+START = 0.15
 DIRS = [(1, 0), (1, -1), (0, -1), (-1, 0), (-1, 1), (0, 1)]
 INK = (24, 18, 38)
 
@@ -38,8 +38,10 @@ def simulate(seed):
     start = [(3, 0), (3, -3), (0, -3), (-3, 0), (-3, 3), (0, 3), (1, -1), (-1, 1)]
     rng.shuffle(start)
     at = {i: start[i] for i in range(8)}
-    health = {c: 2 for c in CELLS}
-    ready = {i: START + rng.uniform(0, 0.3) for i in at}
+    # some tiles start cracked, so the rule is visible from the first frame
+    health = {c: 1 if rng.random() < 0.2 and c not in start else 2 for c in CELLS}
+    initial = dict(health)
+    ready = {i: START + rng.uniform(0, 0.2) for i in at}
     hops, hits, outs = [], [], []
     t, dt = START, 1 / 60
     while len(at) > 1 and t < 45:
@@ -52,13 +54,15 @@ def simulate(seed):
             taken = set(at.values())
             opts = [(here[0] + a, here[1] + b) for a, b in DIRS]
             opts = [c for c in opts if health.get(c, 0) > 0 and c not in taken]
-            if health[here] > 0:
-                health[here] -= 1
-                hits.append((t + 0.12, here, health[here]))
             if not opts:
-                outs.append((t, i, here))
+                # nowhere to go: the tile itself breaks and takes the creature with it
+                health[here] = 0
+                hits.append((t, here, 0))
+                outs.append((t + 0.2, i, here))
                 del at[i]
                 continue
+            health[here] -= 1
+            hits.append((t + 0.12, here, health[here]))
             # prefer roomy tiles, with enough randomness to make mistakes
             def room(c):
                 return sum(health.get((c[0] + a, c[1] + b), 0) > 0 for a, b in DIRS)
@@ -69,19 +73,32 @@ def simulate(seed):
             ready[i] = t + period * rng.uniform(0.92, 1.12)
         t += dt
     winner = next(iter(at)) if len(at) == 1 else None
-    return start, hops, hits, outs, winner
+    return start, hops, hits, outs, winner, initial
 
 
-def score(sim):
-    """Higher is better viewing: right length, steady drama, a real final duel."""
-    _, _, _, outs, winner = sim
-    if winner is None or len(outs) != 7:
+def score(sim, banned=None):
+    """Higher is better viewing: early first fall, steady drama, a close final duel."""
+    _, hops, _, outs, winner, _ = sim
+    if winner is None or len(outs) != 7 or winner == banned:
         return -1e9
     times = [t for t, _, _ in outs]
     gaps = [b - a for a, b in zip([START] + times, times)]
     end, duel = times[-1], times[-1] - times[-2]
-    return (-abs(end - 19) * 2 - max(0, gaps[0] - 6) * 3 - max(0, max(gaps[1:]) - 4) * 3
-            - abs(duel - 3.5) * 1.5 - sum(g < 0.25 for g in gaps) * 1.5)
+    last = [h for h in hops if h[2] == winner and h[0] < end]
+    apart = math.dist(pos(last[-1][4]), pos(outs[-1][2])) if last else 999
+    return (-abs(end - 14) - max(0, gaps[0] - 3.2) * 5 - max(0, max(gaps[1:]) - 3.2) * 3
+            - abs(duel - 2.8) * 1.5 - sum(g < 0.25 for g in gaps) - apart / 120)
+
+
+def pick(episode):
+    """Seed and simulation for an episode; the previous winner cannot win again."""
+    banned, winners = None, []
+    for ep in range(1, episode + 1):
+        seed = max(range(ep * 1000, ep * 1000 + 800), key=lambda s: score(simulate(s), banned))
+        sim = simulate(seed)
+        banned = sim[4]
+        winners.append(banned)
+    return seed, sim, winners[:-1]
 
 
 def creature(c, x, y, size, idx, squash=0.0, look=(0, 0), dead=False, t=0.0):
@@ -141,13 +158,28 @@ def hexagon(x, y, r):
 
 
 def main(episode):
-    seed = max(range(episode * 1000, episode * 1000 + 600), key=lambda s: score(simulate(s)))
-    start, hops, hits, outs, winner = simulate(seed)
+    seed, (start, hops, hits, outs, winner, initial), past = pick(episode)
     end = outs[-1][0]
-    total = end + 3.6
+    slow0, slow1 = end - 0.45, end + 0.15  # played at half speed
+
+    def sim_time(t):
+        if t < slow0:
+            return t
+        if t < slow0 + 2 * (slow1 - slow0):
+            return slow0 + (t - slow0) / 2
+        return t - (slow1 - slow0)
+
+    def real_time(s):
+        if s < slow0:
+            return s
+        return slow0 + 2 * (s - slow0) if s < slow1 else s + (slow1 - slow0)
+
+    total = real_time(end) + 2.0
     wname, wcol, _ = CAST[winner]
     print("seed", seed, "winner", wname, "duration", round(total, 1),
           "outs", [(round(t, 1), CAST[i][0]) for t, i, _ in outs])
+    for t, _, cell in outs:  # nobody may fall while their tile is still there
+        assert any(c == cell and hp == 0 and abs(t - 0.2 - h) < 1e-6 for h, c, hp in hits)
 
     bg = gradient((28, 16, 54), (120, 26, 30))
     out_at = {i: (t, cell) for t, i, cell in outs}
@@ -157,16 +189,16 @@ def main(episode):
         by_cell.setdefault(cell, []).append((t, hp))
 
     snd = Soundtrack(total)
-    snd.beat(end=end)
+    snd.beat(end=real_time(end))
     for t0, _, i, _, _ in hops:
-        snd.add(t0, tone(300 + i * 45, 0.07, 45, end=520 + i * 60), 0.12)
+        snd.add(real_time(t0), tone(300 + i * 45, 0.07, 45, end=520 + i * 60), 0.12)
     for k, (t, _, hp) in enumerate(hits):
         if hp == 0:
-            snd.add(t + 0.2, noise(0.22, 16, smooth=18, seed=k), 0.16)
+            snd.add(real_time(t + 0.2), noise(0.22, 16, smooth=18, seed=k), 0.16)
     for k, (t, _, _) in enumerate(outs):
-        snd.add(t, tone(700, 0.6, 5, end=90), 0.7)
-        snd.add(t + 0.45, noise(0.5, 8, smooth=40, seed=900 + k), 0.6)
-    snd.add(end + 0.3, chime(), 1.0)
+        snd.add(real_time(t), tone(700, 0.6, 5, end=90), 0.7)
+        snd.add(real_time(t) + 0.45, noise(0.5, 8, smooth=40, seed=900 + k), 0.6)
+    snd.add(real_time(end) + 0.25, chime(), 1.0)
 
     def state(i, t):
         """x, y, squash, look, jump height for a living creature."""
@@ -182,94 +214,111 @@ def main(episode):
         u = clamp((t - t0) / (t1 - t0))
         (ax, ay), (bx, by) = pos(a), pos(b)
         x, y = ax + (bx - ax) * u, ay + (by - ay) * u
-        jump = math.sin(math.pi * u) * 46
+        jump = math.sin(math.pi * u) * 52
         squash = -0.6 * math.sin(math.pi * u) if u < 1 else max(0, 1 - (t - t1) / 0.12)
         d = math.hypot(bx - ax, by - ay) or 1
         return x, y, squash, ((bx - ax) / d, (by - ay) / d), jump
 
-    def draw(t):
+    def camera(t):
+        """Zoom towards the last two once the final duel starts."""
+        u = ease((t - outs[-2][0]) / 0.8)
+        if u <= 0:
+            return 1, CX, CY
+        a, b = state(winner, min(t, end)), state(outs[-1][1], min(t, end))
+        fx, fy = (a[0] + b[0]) / 2, (a[1] + b[1]) / 2
+        return 1 + 0.22 * u, CX + (fx - CX) * 0.6 * u, CY + (fy - CY) * 0.6 * u
+
+    def draw(real):
+        t = sim_time(real)
         c = Canvas(bg)
-        # lava bubbles
-        for k in range(46):
+        z, fx, fy = camera(t)
+
+        def view(x, y):
+            return CX + (x - fx) * z, CY + (y - fy) * z
+
+        for k in range(46):  # lava sparks
             x = (k * 197) % W + math.sin(t + k) * 20
             y = H - ((t * (40 + k % 7 * 14) + k * 131) % 1400)
             c.circle(x, y, 4 + k % 5 * 3, (255, 130 + k % 4 * 25, 40, 60))
 
-        # floor
+        # fallen creatures are drawn under the floor so they drop into the hole
+        for i, (to, cell) in out_at.items():
+            age = t - to
+            if 0 <= age < 0.9:
+                x, y = view(*pos(cell))
+                creature(c, x + math.sin(age * 30) * 8, y - 20 + 90 * age + 500 * age * age,
+                         42 * z * (1 - age * 0.6), i, dead=True)
+
         for cell in sorted(CELLS, key=lambda c_: pos(c_)[1]):
-            x, y = pos(cell)
+            x, y = view(*pos(cell))
             events = [e for e in by_cell.get(cell, []) if e[0] <= t]
-            hp = events[-1][1] if events else 2
+            hp = events[-1][1] if events else initial[cell]
+            r = (R - 3) * z
             if hp == 0:
                 age = t - events[-1][0]
                 if age > 0.75:
                     continue
                 if age < 0.2:
-                    c.poly(hexagon(x + math.sin(age * 90) * 4, y, R - 3), (255, 74, 40), INK, 4)
+                    c.poly(hexagon(x + math.sin(age * 90) * 4, y, r), (255, 74, 40), INK, 4)
                 else:
                     u = (age - 0.2) / 0.55
-                    a = int(255 * (1 - u))
-                    c.poly(hexagon(x, y + 190 * u * u, (R - 3) * (1 - 0.6 * u)), (255, 74, 40, a))
+                    c.poly(hexagon(x, y + 190 * u * u, r * (1 - 0.6 * u)),
+                           (255, 74, 40, int(255 * (1 - u))))
                 continue
             top = (222, 214, 244) if hp == 2 else (255, 184, 92)
-            c.poly(hexagon(x, y + 12, R - 3), mix(top, INK, 0.55), INK, 4)
-            c.poly(hexagon(x, y, R - 3), top, INK, 4)
+            c.poly(hexagon(x, y + 13 * z, r), mix(top, INK, 0.55), INK, 4)
+            c.poly(hexagon(x, y, r), top, INK, 4)
             if hp == 1:
-                c.line([(x - 30, y - 12), (x - 6, y + 2), (x - 14, y + 18), (x + 8, y + 30)],
-                       (150, 66, 30), 4)
-                c.line([(x - 6, y + 2), (x + 26, y - 14)], (150, 66, 30), 4)
+                for crack in ([(-33, -13), (-7, 2), (-16, 20), (9, 33)], [(-7, 2), (29, -16)]):
+                    c.line([(x + a * z, y + b * z) for a, b in crack], (150, 66, 30), 4)
 
-        # creatures, back to front
         alive = [i for i in range(8) if i not in out_at or t < out_at[i][0]]
         for i in sorted(alive, key=lambda i_: state(i_, t)[1]):
             x, y, sq, look, jump = state(i, t)
             if t > end:
                 jump = abs(math.sin((t - end) * 7)) * 60
                 look = (0, 0)
-            c.ellipse(x, y + 16, 30, 11, (0, 0, 0, 80))
-            creature(c, x, y - 20 - jump, 33, i, sq, look, t=t)
-            c.text(x, y + 34 - jump * 0.3, CAST[i][0], 24, stroke=4, stroke_fill=INK)
+            x, y = view(x, y)
+            c.ellipse(x, y + 20 * z, 38 * z, 13 * z, (0, 0, 0, 80))
+            creature(c, x, y - (22 + jump) * z, 42 * z, i, sq, look, t=t)
+
         for i, (to, cell) in out_at.items():
             age = t - to
-            if 0 <= age < 0.9:
-                x, y = pos(cell)
-                creature(c, x + math.sin(age * 30) * 8, y - 20 - 150 * age + 700 * age * age,
-                         33 * (1 - age * 0.6), i, dead=True)
-            if 0.45 <= age < 1.3:
-                x, y = pos(cell)
-                u = (age - 0.45) / 0.85
-                c.circle(x, y + 60, 20 + 110 * u, outline=(255, 170, 60, int(255 * (1 - u))), width=10)
+            if 0.3 <= age < 1.1:
+                x, y = view(*pos(cell))
+                u = (age - 0.3) / 0.8
+                c.circle(x, y + 40, 20 + 120 * u, outline=(255, 170, 60, int(255 * (1 - u))), width=10)
 
-        # header
-        if t < end:
-            pop = 1 + 0.06 * math.sin(t * 8) if t < START else 1
-            c.text(540, 250, "PICK ONE.", 130 * pop, (255, 236, 80), 10, INK)
-            c.text(540, 360, "ONLY 1 SURVIVES", 70, stroke=8, stroke_fill=INK)
-        # roster
+        # header (drawn last so the zoomed floor never covers it)
+        c.text(540, 150, f"SEASON 1  ·  EPISODE {episode}", 36, (255, 255, 255, 190), 4, INK)
+        left = 8 - sum(t >= o[0] for o in outs)
+        recent = [(k, o) for k, o in enumerate(outs) if 0 <= t - o[0] < 0.9]
+        if t >= end:
+            u = back_out((t - end) / 0.4)
+            c.rect(60, 180, 1020, 370, (20, 12, 34, int(230 * ease((t - end) / 0.3))), 40)
+            c.text(540, 245, f"{wname} WINS!", 110 * u, wcol, 9, INK)
+            c.text(540, 330, f"Who wins EP {episode + 1}? Comment!", 44, (255, 236, 80), 5, INK)
+        else:
+            if t < 2.0:
+                c.text(540, 235, "PICK ONE.", 118, (255, 236, 80), 10, INK)
+            else:
+                c.text(540, 235, "FINAL 2!" if left == 2 else f"{left} LEFT", 118,
+                       (255, 236, 80), 10, INK)
+            if recent:
+                k, (to, i, _) = recent[-1]
+                c.text(540, 335, f"{CAST[i][0]} IS OUT!", 62 * back_out((t - to) / 0.25),
+                       CAST[i][1], 8, INK)
+            else:
+                c.text(540, 335, "ONLY 1 SURVIVES", 56, stroke=7, stroke_fill=INK)
         for i in range(8):
             x = 120 + i * 120
             gone = i in out_at and t >= out_at[i][0]
-            c.circle(x, 480, 54, (0, 0, 0, 90))
-            creature(c, x, 486, 30, i, dead=gone, t=t)
+            c.circle(x, 450, 54, (255, 255, 255, 50))
+            creature(c, x, 456, 30, i, dead=gone, t=t)
             label = f"#{8 - [o[1] for o in outs].index(i)}" if gone else CAST[i][0]
-            c.text(x, 556, label, 28, (170, 160, 190) if gone else (255, 255, 255), 4, INK)
-
-        for k, (to, i, _) in enumerate(outs):
-            age = t - to
-            if 0 <= age < 1.1 and t < end:
-                size = 62 * back_out(age / 0.25)
-                msg = "FINAL 2!" if k == 5 and age > 0.55 else f"{CAST[i][0]} IS OUT!"
-                c.text(540, 635, msg, size, CAST[i][1], 8, INK)
-
-        if t >= end:
-            u = back_out((t - end) / 0.4)
-            c.rect(60, 190, 1020, 410, (20, 12, 34, int(225 * ease((t - end) / 0.3))), 40)
-            c.text(540, 300, f"{wname} WINS!", 140 * u, wcol, 10, INK)
-            c.text(540, 1600, "Did you pick right?", 62, stroke=8, stroke_fill=INK)
-            c.text(540, 1685, "Comment who wins EP " + str(episode + 1), 52,
-                   (255, 236, 80), 8, INK)
-        else:
-            c.text(540, 1600, f"SEASON 1  ·  EPISODE {episode}", 46, (255, 255, 255, 200), 5, INK)
+            c.text(x, 522, label, 28, (170, 160, 190) if gone else (255, 255, 255), 4, INK)
+            for w in range(past.count(i)):  # season wins so far
+                c.circle(x - 30 + w * 20, 398, 8, (255, 214, 60), INK, 3)
         return c.frame()
 
     render(f"A_survivor_ep{episode:02d}", total, draw, snd)
