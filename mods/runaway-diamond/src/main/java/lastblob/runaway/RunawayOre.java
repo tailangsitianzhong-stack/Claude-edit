@@ -35,6 +35,8 @@ public class RunawayOre extends PathfinderMob {
         SynchedEntityData.defineId(RunawayOre.class, EntityDataSerializers.BOOLEAN);
 
     private static final double BOSS_SCALE = 5.0;
+    /** Big text in the middle of the screen; /runaway titles off hides it for filming. */
+    static boolean titles = true;
 
     private int hits;
     private int hitCooldown;
@@ -209,6 +211,9 @@ public class RunawayOre extends PathfinderMob {
     }
 
     private void title(String line, ChatFormatting colour) {
+        if (!titles) {
+            return;
+        }
         target.connection.send(new ClientboundSetTitlesAnimationPacket(0, 25, 8));
         target.connection.send(new ClientboundSetTitleTextPacket(
             Component.literal(line).withStyle(colour, ChatFormatting.BOLD)));

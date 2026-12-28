@@ -59,6 +59,15 @@ public class Runaway implements ModInitializer {
                     context.getSource().getLevel().getEntities(ORE, ore -> true)
                         .forEach(RunawayOre::discard);
                     return 1;
-                }))));
+                }))
+                .then(Commands.literal("titles")
+                    .then(Commands.literal("on").executes(context -> {
+                        RunawayOre.titles = true;
+                        return 1;
+                    }))
+                    .then(Commands.literal("off").executes(context -> {
+                        RunawayOre.titles = false;
+                        return 1;
+                    })))));
     }
 }
