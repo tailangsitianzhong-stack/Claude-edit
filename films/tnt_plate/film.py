@@ -16,14 +16,15 @@ from PIL import Image, ImageDraw, ImageFont
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT / "shorts"))
-from common import FPS, SR, Soundtrack, render  # noqa: E402
+from common import FPS, SR, Soundtrack, noise, render  # noqa: E402
 
 WORK = Path(sys.argv[1]).resolve()
 RAW, LOG = WORK / "raw.mkv", WORK / "game.log"
 DISPLAY = ":94"
 VIEW_W, VIEW_H, VIEW_Y = 1080, 1200, 360
 CAPTION = "He has no idea."
-NAME = "I_tnt_plate_01"
+NAME = "I_tnt_plate_02"
+NEAR_MISSES = (80, 232, 292)  # ticks of Director.WALK at which he all but steps on the plate
 
 
 def capture():
@@ -99,6 +100,21 @@ def game_sound(name):
     return np.frombuffer(raw, np.float32).astype(float)
 
 
+def boom():
+    """The deep "dun" of meme edits, synthesised here so that no one else's recording is used."""
+    t = np.arange(int(SR * 1.6)) / SR
+    pitch = 42 + 75 * np.exp(-9 * t)
+    dry = np.sin(2 * np.pi * np.cumsum(pitch) / SR) * np.exp(-2.8 * t)
+    dry = np.tanh(3.5 * dry) * np.minimum(t / 0.004, 1)  # overtones, so phone speakers can carry it
+    click = noise(0.06, 60, smooth=5)
+    dry[:len(click)] += 0.6 * click
+    out = dry.copy()
+    for delay, gain in ((0.09, 0.3), (0.17, 0.2), (0.29, 0.13), (0.43, 0.08)):  # a small room
+        d = int(delay * SR)
+        out[d:] += gain * dry[:-d]
+    return out
+
+
 def edit():
     frames = WORK / "frames"
     shutil.rmtree(frames, ignore_errors=True)
@@ -120,11 +136,15 @@ def edit():
     for t, what in log:
         if what.startswith("STEP"):
             near = min(1.0, 3.5 / max(float(what.split()[1]), 1))
-            snd.add(t, grass[steps % 4], 0.45 * near)
+            snd.add(t, grass[steps % 4], 1.4 * near)
             steps += 1
         elif what.startswith("HMM"):
-            snd.add(t, idle[hums % 3], 0.8)
+            snd.add(t, idle[hums % 3], 1.5)
             hums += 1
+
+    for tick in NEAR_MISSES:
+        snd.add(end - (300 - tick) / 20 + 0.1, boom(), 0.8)  # +0.1: the picture trails the server a little
+    snd.buf[:SR] += snd.buf[snd.n:snd.n + SR]  # the last one rings on into the next loop
 
     font = ImageFont.truetype("/usr/share/fonts/opentype/inter/Inter-SemiBold.otf", 64)
 
