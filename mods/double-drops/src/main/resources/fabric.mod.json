@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": "doubledrops",
+  "version": "1.0.0",
+  "name": "Double Drops",
+  "description": "Every block you break drops twice as much as the one before.",
+  "environment": "*",
+  "entrypoints": { "main": ["lastblob.doubledrops.DoubleDrops"] },
+  "depends": { "fabricloader": ">=0.16.0", "minecraft": "1.21.1", "java": ">=21", "fabric-api": "*" }
+}
