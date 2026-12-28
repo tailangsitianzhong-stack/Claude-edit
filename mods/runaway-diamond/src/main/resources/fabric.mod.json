@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "id": "runaway",
+  "version": "1.0.0",
+  "name": "Runaway Diamond",
+  "description": "Try to mine diamonds. They have other plans.",
+  "environment": "*",
+  "entrypoints": {
+    "main": ["lastblob.runaway.Runaway"],
+    "client": ["lastblob.runaway.RunawayClient"]
+  },
+  "depends": { "fabricloader": ">=0.16.0", "minecraft": "1.21.1", "java": ">=21", "fabric-api": "*" }
+}
