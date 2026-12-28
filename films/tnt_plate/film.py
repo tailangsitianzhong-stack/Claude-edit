@@ -136,10 +136,10 @@ def edit():
     for t, what in log:
         if what.startswith("STEP"):
             near = min(1.0, 3.5 / max(float(what.split()[1]), 1))
-            snd.add(t, grass[steps % 4], 1.4 * near)
+            snd.add(t, grass[steps % 4], 0.9 * near)
             steps += 1
         elif what.startswith("HMM"):
-            snd.add(t, idle[hums % 3], 1.5)
+            snd.add(t, idle[hums % 3], 0.8)
             hums += 1
 
     for tick in NEAR_MISSES:
