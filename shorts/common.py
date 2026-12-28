@@ -173,7 +173,7 @@ def render(name, seconds, draw, sound, loop=0.35):
     first, n = draw(0), int(seconds * FPS)
     for i in range(n):
         frame = draw(i / FPS)
-        u = 1 - (n - 1 - i) / (loop * FPS)  # fade back into frame 0 so replays are seamless
+        u = 1 - (n - 1 - i) / (loop * FPS) if loop else 0  # fade back into frame 0 so replays are seamless
         if u > 0:
             frame = Image.blend(frame, first, min(u, 1))
         p.stdin.write(frame.tobytes())
